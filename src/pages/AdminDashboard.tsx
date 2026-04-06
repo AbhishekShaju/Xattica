@@ -6,7 +6,7 @@ import { TimerDisplay } from "@/components/TimerDisplay";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { playTimeOverSound } from "@/lib/sounds";
-import { Monitor, User, Phone, ArrowLeft, Shield } from "lucide-react";
+import { Monitor, User, Phone, ArrowLeft, Shield, Download } from "lucide-react";
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -72,6 +72,64 @@ export default function AdminDashboard() {
   const getSessionForSlot = (slotNumber: number) =>
     sessions.find((s) => s.slot_number === slotNumber && (s.status === "active" || s.status === "time_over"));
 
+  const formatDate = (isoDate: string) => {
+    const date = new Date(isoDate);
+    return date.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  };
+
+  const formatDuration = (startTime: string) => {
+    const start = new Date(startTime).getTime();
+    const now = Date.now();
+    const elapsedSec = Math.max(0, Math.floor((now - start) / 1000));
+    const hours = Math.floor(elapsedSec / 3600);
+    const minutes = Math.floor((elapsedSec % 3600) / 60);
+    const seconds = elapsedSec % 60;
+    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  };
+
+  const handleDownloadExcel = () => {
+    if (sessions.length === 0) {
+      toast.error("No logged-in players to export");
+      return;
+    }
+
+    const headers = ["Name", "Phone Number", "Slot Number", "Date", "Duration"];
+    const rows = sessions
+      .filter((session) => session.status === "active" || session.status === "time_over")
+      .map((session) => [
+        session.players?.name || "",
+        session.players?.phone || "",
+        String(session.slot_number),
+        formatDate(session.start_time),
+        formatDuration(session.start_time),
+      ]);
+
+    const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const csvContent = [headers, ...rows]
+      .map((row) => row.map((cell) => escapeCsv(cell)).join(","))
+      .join("\n");
+
+    // BOM helps Excel correctly open UTF-8 CSV files.
+    const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const now = new Date();
+    const timestamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+    link.href = url;
+    link.setAttribute("download", `logged-in-players-${timestamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast.success("Player details exported");
+  };
+
   return (
     <div className="min-h-screen p-4 sm:p-6">
       {/* Time Over Popup */}
@@ -121,9 +179,18 @@ export default function AdminDashboard() {
               <p className="text-muted-foreground text-sm">Real-time gaming center monitor</p>
             </div>
           </div>
-          <Button variant="ghost" onClick={() => navigate("/")} className="text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="w-5 h-5 mr-2" /> Back
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={handleDownloadExcel}
+              className="border-primary/50 text-primary hover:bg-primary/10"
+            >
+              <Download className="w-4 h-4 mr-2" /> Download Excel
+            </Button>
+            <Button variant="ghost" onClick={() => navigate("/")} className="text-muted-foreground hover:text-foreground">
+              <ArrowLeft className="w-5 h-5 mr-2" /> Back
+            </Button>
+          </div>
         </div>
 
         {/* Stats */}
