@@ -1,32 +1,33 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { TimerDisplay } from "@/components/TimerDisplay";
 import { toast } from "sonner";
-import { Monitor, Clock, Infinity, LogOut } from "lucide-react";
+import { Monitor, Clock, Infinity, Gamepad2, PersonStanding, Car } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 
 type Slot = Tables<"slots">;
 type Session = Tables<"sessions">;
 
+const slotTypes = [
+  { id: "pc", name: "PC", icon: Monitor },
+  { id: "vr", name: "VR", icon: PersonStanding },
+  { id: "playstation", name: "PlayStation", icon: Gamepad2 },
+  { id: "racing", name: "Racing Simulator", icon: Car },
+];
+
 export default function PlayerDashboard() {
-  const navigate = useNavigate();
-  const playerId = localStorage.getItem("playerId");
-  const playerName = localStorage.getItem("playerName");
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
-  const [durationType, setDurationType] = useState<"1hour" | "unlimited">("1hour");
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(false);
+  const [playerName, setPlayerName] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
 
   useEffect(() => {
-    if (!playerId) {
-      navigate("/");
-      return;
-    }
     fetchData();
-  }, [playerId, navigate]);
+  }, []);
 
   async function fetchData() {
     const [slotsRes, sessionRes] = await Promise.all([
@@ -34,7 +35,7 @@ export default function PlayerDashboard() {
       supabase
         .from("sessions")
         .select("*")
-        .eq("player_id", playerId!)
+        .eq("player_name", playerName)
         .in("status", ["active", "time_over"])
         .maybeSingle(),
     ]);
@@ -43,7 +44,7 @@ export default function PlayerDashboard() {
   }
 
   async function startSession() {
-    if (!selectedSlot || !playerId) return;
+    if (!selectedSlot || !playerName || !phoneNumber) return;
     setLoading(true);
     try {
       const slot = slots.find((s) => s.slot_number === selectedSlot);
@@ -61,17 +62,18 @@ export default function PlayerDashboard() {
       const { data, error } = await supabase
         .from("sessions")
         .insert({
-          player_id: playerId,
+          player_name: playerName,
+          phone_number: phoneNumber,
           slot_id: slot.id,
           slot_number: selectedSlot,
-          duration_type: durationType,
+          duration_type: "unlimited",
         })
         .select()
         .single();
 
       if (error) throw error;
       setActiveSession(data);
-      toast.success(`Session started on PC ${selectedSlot}!`);
+      toast.success(`Session started on ${slot.slot_type} ${selectedSlot}!`);
     } catch (err: any) {
       toast.error(err.message || "Failed to start session");
     } finally {
@@ -87,6 +89,8 @@ export default function PlayerDashboard() {
       await supabase.from("slots").update({ status: "available" }).eq("id", activeSession.slot_id);
       setActiveSession(null);
       setSelectedSlot(null);
+      setPlayerName("");
+      setPhoneNumber("");
       toast.success("Session ended!");
       await fetchData();
     } catch (err: any) {
@@ -96,8 +100,72 @@ export default function PlayerDashboard() {
     }
   }
 
-  function logout() {
-    localStorage.removeItem("playerId");
+  const isReady = playerName && phoneNumber && selectedSlot;
+
+  return (
+    <div className="container mx-auto p-4">
+      <h1 className="text-3xl font-bold mb-4">Player Dashboard</h1>
+      {!activeSession ? (
+        <div>
+          <div className="grid grid-cols-2 gap-4 mb-4">
+            <Input
+              placeholder="Enter your name"
+              value={playerName}
+              onChange={(e) => setPlayerName(e.target.value)}
+            />
+            <Input
+              placeholder="Enter your phone number"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+            />
+          </div>
+          <div className="space-y-4">
+            {slotTypes.map((type) => (
+              <div key={type.id}>
+                <h2 className="text-2xl font-semibold mb-2 flex items-center">
+                  <type.icon className="mr-2" /> {type.name}
+                </h2>
+                <div className="grid grid-cols-5 gap-4">
+                  {slots
+                    .filter((slot) => slot.slot_type === type.id)
+                    .map((slot) => (
+                      <Button
+                        key={slot.id}
+                        variant={selectedSlot === slot.slot_number ? "default" : "outline"}
+                        onClick={() => setSelectedSlot(slot.slot_number)}
+                        disabled={slot.status === "occupied"}
+                        className="h-20 text-xl"
+                      >
+                        {slot.slot_number}
+                      </Button>
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-6 text-center">
+            <Button onClick={startSession} disabled={!isReady || loading} size="lg">
+              {loading ? "Starting..." : "READY"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="text-center">
+          <h2 className="text-2xl font-semibold mb-2">
+            Session Active on {slots.find(s => s.id === activeSession.slot_id)?.slot_type} {activeSession.slot_number}
+          </h2>
+          <TimerDisplay startTime={activeSession.start_time!} />
+          <p className="text-lg mt-2">
+            Start Time: {new Date(activeSession.start_time!).toLocaleTimeString()}
+          </p>
+          <Button onClick={endSession} disabled={loading} className="mt-4">
+            {loading ? "Ending..." : "End Session"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
     localStorage.removeItem("playerName");
     navigate("/");
   }

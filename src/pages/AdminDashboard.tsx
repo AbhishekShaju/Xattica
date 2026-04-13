@@ -1,103 +1,170 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeSessions } from "@/hooks/useRealtimeSessions";
 import { TimerDisplay } from "@/components/TimerDisplay";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { playTimeOverSound } from "@/lib/sounds";
-import { Monitor, User, Phone, ArrowLeft, Shield, Download } from "lucide-react";
+import {
+  Monitor,
+  User,
+  Phone,
+  Clock,
+  DollarSign,
+  CreditCard,
+  MessageSquare,
+  CheckCircle,
+  XCircle,
+  Hourglass,
+  Gamepad2,
+  PersonStanding,
+  Car,
+} from "lucide-react";
+
+const slotTypes = [
+  { id: "pc", name: "PC", icon: Monitor, count: 10 },
+  { id: "vr", name: "VR", icon: PersonStanding, count: 1 },
+  { id: "playstation", name: "PlayStation", icon: Gamepad2, count: 1 },
+  { id: "racing", name: "Racing Simulator", icon: Car, count: 1 },
+];
 
 export default function AdminDashboard() {
-  const navigate = useNavigate();
   const { sessions, slots, loading, refetch } = useRealtimeSessions();
-  const notifiedRef = useRef<Set<string>>(new Set());
-  const [timeOverPopup, setTimeOverPopup] = useState<{
-    sessionId: string;
-    slotNumber: number;
-    playerName: string;
-  } | null>(null);
+  const [fees, setFees] = useState<{ [key: string]: number }>({
+    pc: 100,
+    vr: 200,
+    playstation: 150,
+    racing: 250,
+  });
 
-  const handleTimeOver = useCallback(
-    async (sessionId: string, slotNumber: number, playerName: string) => {
-      if (notifiedRef.current.has(sessionId)) return;
-      notifiedRef.current.add(sessionId);
-      
-      await supabase.from("sessions").update({ status: "time_over" }).eq("id", sessionId);
-      playTimeOverSound();
-      setTimeOverPopup({ sessionId, slotNumber, playerName });
-      refetch();
-    },
-    [refetch]
-  );
-
-  async function handleContinue() {
-    if (!timeOverPopup) return;
-    // Reset to unlimited so timer continues
-    await supabase
-      .from("sessions")
-      .update({ status: "active", duration_type: "unlimited" })
-      .eq("id", timeOverPopup.sessionId);
-    notifiedRef.current.delete(timeOverPopup.sessionId);
-    setTimeOverPopup(null);
-    refetch();
-    toast.success(`PC ${timeOverPopup.slotNumber} session extended`);
-  }
+  const handleFeeChange = (slotType: string, value: string) => {
+    setFees((prev) => ({ ...prev, [slotType]: Number(value) }));
+  };
 
   async function handleEndSession(sessionId: string, slotId: string) {
-    await supabase.from("sessions").update({ status: "completed" }).eq("id", sessionId);
+    await supabase.from("sessions").update({ status: "completed", end_time: new Date().toISOString() }).eq("id", sessionId);
     await supabase.from("slots").update({ status: "available" }).eq("id", slotId);
-    notifiedRef.current.delete(sessionId);
-    setTimeOverPopup(null);
     refetch();
     toast.success("Session ended");
   }
 
-  // Check for already time_over sessions on load
-  useEffect(() => {
-    sessions.forEach((s) => {
-      if (s.status === "time_over" && !notifiedRef.current.has(s.id)) {
-        notifiedRef.current.add(s.id);
-        if (!timeOverPopup) {
-          setTimeOverPopup({
-            sessionId: s.id,
-            slotNumber: s.slot_number,
-            playerName: s.players?.name || "Unknown",
-          });
-        }
-      }
-    });
-  }, [sessions, timeOverPopup]);
-
-  const getSessionForSlot = (slotNumber: number) =>
-    sessions.find((s) => s.slot_number === slotNumber && (s.status === "active" || s.status === "time_over"));
-
-  const formatDate = (isoDate: string) => {
-    const date = new Date(isoDate);
-    return date.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  };
-
-  const formatDuration = (startTime: string) => {
+  const calculateAmount = (startTime: string, endTime: string | null, slotType: string) => {
+    if (!endTime) return 0;
     const start = new Date(startTime).getTime();
-    const now = Date.now();
-    const elapsedSec = Math.max(0, Math.floor((now - start) / 1000));
-    const hours = Math.floor(elapsedSec / 3600);
-    const minutes = Math.floor((elapsedSec % 3600) / 60);
-    const seconds = elapsedSec % 60;
-    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    const end = new Date(endTime).getTime();
+    const elapsedMinutes = Math.max(0, Math.floor((end - start) / (1000 * 60)));
+    const fee = fees[slotType] || 0;
+    return (elapsedMinutes / 60) * fee;
   };
 
-  const handleDownloadExcel = () => {
-    if (sessions.length === 0) {
-      toast.error("No logged-in players to export");
-      return;
-    }
+  const updateSessionDetails = async (sessionId: string, field: string, value: any) => {
+    await supabase.from("sessions").update({ [field]: value }).eq("id", sessionId);
+    refetch();
+  };
 
-    const headers = ["Name", "Phone Number", "Slot Number", "Date", "Duration"];
+  return (
+    <div className="container mx-auto p-4">
+      <h1 className="text-3xl font-bold mb-4">Admin Dashboard</h1>
+
+      <div className="grid grid-cols-4 gap-4 mb-6">
+        {slotTypes.map((type) => (
+          <div key={type.id} className="flex items-center space-x-2">
+            <type.icon />
+            <span>{type.name} Fee (/hr):</span>
+            <Input
+              type="number"
+              value={fees[type.id]}
+              onChange={(e) => handleFeeChange(type.id, e.target.value)}
+              className="w-24"
+            />
+          </div>
+        ))}
+      </div>
+
+      {loading ? (
+        <p>Loading...</p>
+      ) : (
+        <div className="space-y-6">
+          {slotTypes.map((type) => (
+            <div key={type.id}>
+              <h2 className="text-2xl font-semibold mb-2 flex items-center">
+                <type.icon className="mr-2" /> {type.name} Slots
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {slots
+                  .filter((slot) => slot.slot_type === type.id)
+                  .map((slot) => {
+                    const session = sessions.find(
+                      (s) => s.slot_id === slot.id && s.status === "active"
+                    );
+                    return (
+                      <div key={slot.id} className="border rounded-lg p-4">
+                        <h3 className="font-bold text-lg">
+                          Slot {slot.slot_number} - {session ? "Occupied" : "Available"}
+                        </h3>
+                        {session && (
+                          <div className="space-y-2 mt-2">
+                            <p><User className="inline-block mr-2" />{session.player_name}</p>
+                            <p><Phone className="inline-block mr-2" />{session.phone_number}</p>
+                            <p><Clock className="inline-block mr-2" />Start: {new Date(session.start_time!).toLocaleTimeString()}</p>
+                            <div>
+                              <p className="font-semibold">Total Time Played:</p>
+                              <TimerDisplay startTime={session.start_time!} />
+                            </div>
+                            <p><DollarSign className="inline-block mr-2" />Amount: ₹{calculateAmount(session.start_time!, session.end_time, slot.slot_type).toFixed(2)}</p>
+                            
+                            <div className="flex items-center space-x-2">
+                              <CreditCard />
+                              <Select onValueChange={(value) => updateSessionDetails(session.id, 'payment_method', value)} defaultValue={session.payment_method || ""}>
+                                <SelectTrigger><SelectValue placeholder="Payment Method" /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="upi">UPI</SelectItem>
+                                  <SelectItem value="card">Card</SelectItem>
+                                  <SelectItem value="cash">Cash</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="flex items-center space-x-2">
+                                <MessageSquare />
+                                <Input placeholder="Narration" defaultValue={session.narration || ""} onBlur={(e) => updateSessionDetails(session.id, 'narration', e.target.value)} />
+                            </div>
+
+                            <div className="flex items-center space-x-2">
+                                <Hourglass />
+                                <Select onValueChange={(value) => updateSessionDetails(session.id, 'payment_status', value)} defaultValue={session.payment_status || "playing"}>
+                                    <SelectTrigger><SelectValue placeholder="Payment Status" /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="playing">Playing</SelectItem>
+                                        <SelectItem value="completed">Completed</SelectItem>
+                                        <SelectItem value="pending">Pending</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <Button onClick={() => handleEndSession(session.id, slot.id)} className="w-full mt-2">
+                              End Session
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
     const rows = sessions
       .filter((session) => session.status === "active" || session.status === "time_over")
       .map((session) => [
